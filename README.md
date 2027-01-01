@@ -1,94 +1,97 @@
 # yadisk-wine
 
-Windows-клиент Яндекс.Диска 3.x под Wine — установка одной командой и мост для авторизации через браузер.
+The Windows Yandex.Disk 3.x client under Wine: a scripted install and a bridge for browser sign-in.
 
-Зачем: WebDAV Яндекс.Диска на больших библиотеках практически не работает (листинг не кэшируется, на миллионе файлов — вечность), а консольный `yandex-disk` на таком объёме тоже не поднимается. Windows-клиент 3.x переваривает миллион+ файлов, но «просто поставить» его под Wine нельзя: установщик и вход через браузер спотыкаются о три вещи, которые этот набор скриптов обходит.
+Why: Yandex.Disk over WebDAV barely works on large libraries (directory listings are not cached; with a million files it never finishes), and the console `yandex-disk` client does not cope with that volume either. The Windows 3.x client handles a million+ files, but it cannot simply be installed under Wine: the installer and the browser sign-in stumble over three things, which this set of scripts works around.
 
-Проверено на RED OS 8 (Plasma, X11), Wine 11.0, клиент 3.2.51–3.2.53, библиотека >1 млн файлов. Должно работать на любом дистрибутиве с Wine 9+ — сообщите, если у вас получилось или нет.
+Tested on RED OS 8 (KDE Plasma, X11), Wine 11.0, client 3.2.51–3.2.53, a library of >1M files. It should work on any distribution with Wine 9+ — please report whether it did for you.
 
-**English in short:** installs the Windows Yandex.Disk client under Wine and bridges the `yandex-disk://` OAuth redirect from a Linux browser into the app. English version of this project: [github.com/BEEugene/yadisk-wine](https://github.com/BEEugene/yadisk-wine).
+Russian version of this project: [gitflic.ru/project/beeugene/yadisk-wine](https://gitflic.ru/project/beeugene/yadisk-wine).
 
-## ⚠️ Прежде чем ставить
+## ⚠️ Before you install
 
-Заглушка `wintrust.dll` отключает проверку цифровых подписей **во всём префиксе**. Поэтому по умолчанию используется отдельный префикс `~/.wine-yadisk`: не добавляйте туда ничего, кроме Диска. Если хотите ставить в общий `~/.wine`, вы делаете это осознанно:
+The `wintrust.dll` stub disables digital signature verification **in the whole prefix**. That is why a dedicated prefix `~/.wine-yadisk` is used by default: do not put anything but Yandex.Disk there. If you want to install into the shared `~/.wine`, you do so deliberately:
 
 ```bash
 export WINEPREFIX="$HOME/.wine"
 ```
 
-## Быстрый старт
+## Quick start
 
 ```bash
-git clone https://gitflic.ru/project/beeugene/yadisk-wine.git
+git clone https://github.com/BEEugene/yadisk-wine.git
 cd yadisk-wine
-ln -s "$PWD/bin/yadisk-wine" ~/.local/bin/yadisk-wine   # чтобы звать из любого места
+ln -s "$PWD/bin/yadisk-wine" ~/.local/bin/yadisk-wine   # to call it from anywhere
 
-yadisk-wine check          # зависимости
-yadisk-wine prepare        # префикс + нативные crypt32/msasn1 + заглушка wintrust
-yadisk-wine installer ~/Загрузки/YandexDisk30Setup.exe   # веб-загрузчик, скачанный с disk.yandex.ru
-yadisk-wine install        # окно установщика откроется на экране
-yadisk-wine bridge         # мост yandex-disk:// — обязательно до входа
-yadisk-wine autostart      # запуск при входе в систему (по желанию)
+yadisk-wine check          # dependencies
+yadisk-wine prepare        # prefix + native crypt32/msasn1 + wintrust stub
+yadisk-wine installer ~/Downloads/YandexDisk30Setup.exe  # web loader downloaded from disk.yandex.ru
+yadisk-wine install        # the installer window opens on screen
+yadisk-wine bridge         # yandex-disk:// bridge — required before signing in
+yadisk-wine autostart      # start at login (optional)
 ```
 
-Зависимости: `wine`, `winetricks`, `cabextract`, `mingw64-gcc` (RHEL/RED OS/Федора: `dnf install wine winetricks cabextract mingw64-gcc`; Debian/Ubuntu: `apt install wine winetricks cabextract gcc-mingw-w64`).
+Dependencies: `wine`, `winetricks`, `cabextract`, `mingw64-gcc` (RHEL/RED OS/Fedora: `dnf install wine winetricks cabextract mingw64-gcc`; Debian/Ubuntu: `apt install wine winetricks cabextract gcc-mingw-w64`).
 
-**Вход.** В окне приложения «Войти» → браузер → выбрать аккаунт. Страница вернётся в приложение по ссылке `yandex-disk://…` — её и ловит мост. Коды авторизации одноразовые и живут секунды: если после клика ничего не произошло, начните вход заново.
+**Signing in.** In the app window click “Sign in” → browser → pick the account. The page returns to the app through a `yandex-disk://…` link — that is what the bridge catches. Authorization codes are single-use and live for seconds: if nothing happened after the click, start the sign-in over.
 
-## Как это работает
+## How it works
 
-Три препятствия и три обхода.
+Three obstacles, three workarounds.
 
-**1. Веб-загрузчик удаляет скачанное.** С сайта качается загрузчик ~4 МБ, который скачивает полный дистрибутив (66 МБ) в `C:\ProgramData\Yandex\Yandex.Disk.2\` — и удаляет его: счётчик байтов под Wine считает ровно вдвое больше (`expected size: 66388504, received size: 132777008` в `YandexDiskSetup.log`). Прямая ссылка на офлайн-пакет у Яндекса не работает. `yadisk-wine installer` запускает загрузчик и забирает файл в момент, когда он дорос до полного размера.
+**1. The web loader deletes what it downloaded.** The site offers a ~4 MB loader that downloads the full distribution (66 MB) into `C:\ProgramData\Yandex\Yandex.Disk.2\` — and then deletes it: under Wine its byte counter counts exactly twice as much (`expected size: 66388504, received size: 132777008` in `YandexDiskSetup.log`). The direct link to the offline package does not work either. `yadisk-wine installer` runs the loader and takes the file at the moment it has reached its full size.
 
-**2. Установщик падает на проверке подписи.** Встроенный в Wine `crypt32` не декодирует структуры подписи (`0x80096004`), а без нативного `msasn1` проверка падает с `NTE_BAD_ALGID`. Ставим настоящие `crypt32.dll` и `msasn1.dll` из Win7 SP1 (`winetricks crypt32` + распаковка из того же пакета).
+**2. The installer crashes on signature verification.** Wine's builtin `crypt32` cannot decode the signature structures (`0x80096004`), and without a native `msasn1` the check fails with `NTE_BAD_ALGID`. The real `crypt32.dll` and `msasn1.dll` from Windows 7 SP1 are installed (`winetricks crypt32` + extraction from the same package).
 
-**3. Ссылка авторизации не доходит.** Установщик регистрирует протокол `yandex-disk` только в HKCU, а Wine при `ShellExecute` ищет его в HKCR, куда HKCU-записи не подмешиваются. Мост состоит из обработчика (запускает `YandexDisk2.exe -url <ссылка>` напрямую), desktop-файла и дублирования протокола в HKLM.
+**3. The authorization link never arrives.** The installer registers the `yandex-disk` protocol only in HKCU, while Wine looks for it in HKCR on `ShellExecute`, and HKCU entries are not merged into HKCR. The bridge consists of a handler (runs `YandexDisk2.exe -url <link>` directly), a desktop file and a copy of the protocol registration in HKLM.
 
-Без третьего пункта `wine start 'yandex-disk://…'` тихо ничего не делает, а без первого и второго установка обрывается на `VerifyEmbeddedSignature() failed`.
+Without the third part `wine start 'yandex-disk://…'` silently does nothing; without the first two the installation stops at `VerifyEmbeddedSignature() failed`.
 
-## Команды
+## Commands
 
-| Команда | Что делает |
+| Command | What it does |
 |---|---|
-| `check` | проверяет зависимости и показывает префикс |
-| `prefix` | создаёт префикс |
-| `crypto` | нативные `crypt32.dll` и `msasn1.dll` |
-| `stubs` | собирает и ставит заглушку `wintrust.dll` |
+| `check` | checks dependencies and shows the prefix |
+| `prefix` | creates the prefix |
+| `crypto` | native `crypt32.dll` and `msasn1.dll` |
+| `stubs` | builds and installs the `wintrust.dll` stub |
 | `prepare` | `prefix` + `crypto` + `stubs` |
-| `installer [ФАЙЛ]` | получает полный установщик перехватом у веб-загрузчика |
-| `install` | запускает установщик |
-| `bridge [--no-mime]` | обработчик `yandex-disk://`, desktop-файл, HKLM; `--no-mime` — не назначать обработчиком по умолчанию |
-| `autostart` | запуск приложения при входе |
-| `status` | что уже сделано |
-| `uninstall` | удаляет мост и заглушку; префикс, приложение и данные не трогает |
+| `installer [FILE]` | obtains the full installer by capturing it from the web loader |
+| `install` | runs the installer |
+| `bridge [--no-mime]` | the `yandex-disk://` handler, desktop file, HKLM; `--no-mime` — do not make it the default handler |
+| `autostart` | start the app at login |
+| `status` | what has been done |
+| `uninstall` | removes the bridge and the stub; the prefix, the app and its data are left alone |
 
-Переменные окружения:
+Environment variables:
 
-- `WINEPREFIX` — префикс (по умолчанию `~/.wine-yadisk`);
-- `YADISK_INSTALLER` — путь к сохранённому полному установщику;
-- `YADISK_BIN_DIR`, `XDG_DATA_HOME`, `XDG_CONFIG_HOME` — куда ставить обработчик и desktop-файлы (по умолчанию стандартные каталоги пользователя).
+- `WINEPREFIX` — the prefix (default `~/.wine-yadisk`);
+- `YADISK_INSTALLER` — path to a saved full installer;
+- `YADISK_BIN_DIR`, `XDG_DATA_HOME`, `XDG_CONFIG_HOME` — where to put the handler and desktop files (default: the standard user directories).
 
-## После установки
+## After installation
 
-- **Папка синхронизации.** По умолчанию она внутри префикса. Для большой библиотеки вынесите её на большой раздел: в настройках клиента укажите путь вида `Z:\Data\YandexDisk` (`Z:\` в Wine — корень Linux).
-- **Кэш winetricks** после установки можно удалить: `rm -rf ~/.cache/winetricks` (это ~1,6 ГБ — win7sp1 качается целиком).
-- **Обновления.** Клиент обновляется сам (проверено на переходе 3.2.51 → 3.2.53), обработчик подхватывает новый каталог версии автоматически.
+- **Sync folder.** By default it is inside the prefix. For a large library move it to a big partition: in the client settings give a path like `Z:\Data\YandexDisk` (`Z:\` in Wine is the Linux root).
+- **winetricks cache** can be removed after installation: `rm -rf ~/.cache/winetricks` (~1.6 GB — win7sp1 is downloaded in full).
+- **Updates.** The client updates itself (verified on the 3.2.51 → 3.2.53 upgrade); the handler picks up the new version directory automatically.
+- **Autostart.** The app schedules a Windows Task Scheduler job, which does not exist under Wine — `yadisk-wine autostart` replaces it.
 
-- **Автозапуск.** Приложение планировало себе задачу в планировщике Windows, которого под Wine нет — вместо неё работает `yadisk-wine autostart`.
+## Known issues
 
-## Известные проблемы
+- **The client crashes when the disk holding the sync folder is full.** On the `112, Disk full` error in `sync_core.log` the client terminates abnormally and crashes on every next start until space is freed. This is a defect of the client itself (verified on 3.2.51 and 3.2.52), not of Wine. The client syncs the whole Disk, so for a large library watch free space or disable sync of big folders in the client settings.
+- **Overlay icons and the context menu** of the file manager do not work — those are Windows Explorer features. Sync itself works.
+- **Running from `/tmp`.** On systems with `noexec` on `/tmp` Wine cannot start the installer from there — keep it in your home directory.
 
-- **Клиент падает, когда диск с папкой Диска заполнен.** При ошибке `112, Disk full` в `sync_core.log` клиент аварийно завершается и падает при каждом следующем запуске, пока не освободить место. Это дефект самого клиента (проверено на сборках 3.2.51 и 3.2.52), а не Wine. Клиент синхронизирует весь Диск целиком, так что для большой библиотеки следите за местом или отключите синхронизацию крупных папок в настройках клиента.
-- **Оверлеи и контекстное меню** проводника не работают — это функции Windows Explorer. Сама синхронизация работает.
-- **Запуск из `/tmp`.** На системах с `noexec` на `/tmp` Wine не может запустить установщик оттуда — держите его в домашнем каталоге.
+## What is tested and what is not
 
-## Что проверено, а что нет
+Tested on one machine (RED OS 8, Wine 11.0, X11): the full cycle from an empty prefix to working sync, the sign-in bridge, autostart, `status`, `uninstall`. On a scratch prefix `check`, `prefix`, `crypto`, `stubs`, `status`, `bridge --no-mime`, `autostart` and `uninstall` were run.
 
-Проверено на одной машине (RED OS 8, Wine 11.0, X11): полный цикл от пустого префикса до работающей синхронизации, мост авторизации, автозапуск, `status`, `uninstall`. На тестовом префиксе прогнаны `check`, `prefix`, `crypto`, `stubs`, `status`, `bridge --no-mime`, `autostart`, `uninstall`.
+Not tested: other distributions and Wayland; running `installer`/`install` through this script on a clean machine (the steps were carried over from working scripts, but nobody has walked through the GUI with `yadisk-wine` yet). Reports in issues are welcome.
 
-Не проверено: другие дистрибутивы и Wayland, запуск `installer`/`install` из этого скрипта на чистой машине (шаги перенесены из рабочих скриптов, но через `yadisk-wine` их в GUI ещё никто не проходил). Отчёты в issues приветствуются.
+## License
 
-## Лицензия
+MIT. The `wintrust.dll` stub is original code; `crypt32.dll` and `msasn1.dll` are taken by the script from the Microsoft Windows 7 SP1 update package that winetricks downloads — their use is governed by the Microsoft license.
 
-MIT. Заглушка `wintrust.dll` — собственный код; `crypt32.dll` и `msasn1.dll` скрипт берёт из пакета обновлений Microsoft Windows 7 SP1, который скачивает winetricks, — их использование регулируется лицензией Microsoft.
+## For maintainers
+
+The Russian version lives on GitFlic (branch `main`), the English one on GitHub (branch `en`, pushed there as `main`). Make changes in `main`, then `git merge main` into `en` and translate the changed messages and docs.

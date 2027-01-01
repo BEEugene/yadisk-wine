@@ -1,9 +1,9 @@
-/* wintrust_stub.c — заглушка wintrust.dll для префикса, где ставится Яндекс.Диск.
+/* wintrust_stub.c — wintrust.dll stub for a prefix where Yandex.Disk is installed.
  *
- * Полное покрытие экспортов wintrust.dll (список с нативной Win7 SP1), чтобы загрузчик
- * Wine не подставлял crash-stub ни к одной функции. WinVerifyTrust всегда отвечает S_OK
- * (проверка Authenticode-подписей отключена во всём префиксе), остальные экспорты —
- * безопасные no-op через gen0, развешанные алиасами в wintrust.def. */
+ * Covers every export of wintrust.dll (list taken from native Win7 SP1) so that the Wine
+ * loader never substitutes its crash-stub for any function. WinVerifyTrust always returns
+ * S_OK (Authenticode signature verification is disabled in the whole prefix); the other
+ * exports are safe no-ops through gen0, wired up as aliases in wintrust.def. */
 #include <windows.h>
 
 

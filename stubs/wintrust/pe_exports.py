@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Печатает имена экспортов PE-файла (без сторонних библиотек)."""
+"""Prints the export names of a PE file (no third-party libraries)."""
 import struct, sys
 
 def exports(path):
