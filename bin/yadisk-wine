@@ -1,0 +1,328 @@
+#!/bin/bash
+# yadisk-wine — установка Windows-клиента Яндекс.Диска под Wine и мост для авторизации.
+# Описание шагов и причин — в README.md.
+set -euo pipefail
+
+PREFIX="${WINEPREFIX:-$HOME/.wine-yadisk}"
+export WINEPREFIX="$PREFIX"
+# В свежем префиксе не предлагать скачивать gecko/mono: клиент их не использует.
+export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-mscoree,mshtml=}"
+
+SELF=$(readlink -f "$0")
+ROOT=$(cd "$(dirname "$SELF")/.." && pwd)
+
+APP_DIR='AppData/Roaming/Yandex/YandexDisk2'
+LOADER_TMP="$PREFIX/drive_c/ProgramData/Yandex/Yandex.Disk.2"
+HANDLER_NAME=yandex-disk-url
+DESKTOP_ID=yadisk-wine
+BUILD_DIR="$ROOT/stubs/wintrust/build"
+
+# Узнать нашу заглушку по содержимому (а не побайтово: у каждой сборки своя метка времени
+# в PE-заголовке): маленький файл с теми же 128 экспортами, что и в wintrust.def.
+is_our_stub() {
+    [ -f "$1" ] && [ "$(stat -c%s "$1")" -lt 65536 ] || return 1
+    diff <(python3 -I "$ROOT/stubs/wintrust/pe_exports.py" "$1" | sort) \
+         <(grep -E '^[A-Za-z]' "$ROOT/stubs/wintrust/wintrust.def" | grep -v '^EXPORTS$' | sed 's/ *=.*//; s/^ *//; s/ *$//' | sort -u) >/dev/null
+}
+
+# Имя нашей сборки заглушки для системного каталога префикса.
+built_for() { case "$1" in system32) echo "$BUILD_DIR/wintrust-x86_64.dll";; syswow64) echo "$BUILD_DIR/wintrust-i686.dll";; esac; }
+
+info() { printf '==> %s\n' "$*"; }
+warn() { printf '!!  %s\n' "$*" >&2; }
+die()  { printf 'Ошибка: %s\n' "$*" >&2; exit 1; }
+
+download_dir() {
+    local d
+    d=$(xdg-user-dir DOWNLOAD 2>/dev/null || true)
+    echo "${d:-$HOME}"
+}
+
+# Установщик 3.x: заданный путь, либо сохранённый ранее, либо стандартное имя в «Загрузках».
+find_installer() {
+    local cand
+    for cand in "${YADISK_INSTALLER:-}" "$(download_dir)/YandexDisk30Setup_x64.exe"; do
+        [ -n "$cand" ] && [ -s "$cand" ] && { echo "$cand"; return 0; }
+    done
+    return 1
+}
+
+# Приложение ставится в профиль пользователя внутри префикса.
+find_app_dir() {
+    ls -d "$PREFIX"/drive_c/users/*/"$APP_DIR" 2>/dev/null | grep -v '/Public/' | head -1
+}
+
+find_exe() {
+    local app=$1
+    ls -1d "$app"/[0-9]*.[0-9]*.[0-9]*.[0-9]*/YandexDisk2.exe 2>/dev/null | sort -V | tail -1
+}
+
+need_display() {
+    if [ -z "${DISPLAY:-}" ]; then
+        # Запуск не из графической сессии: берём DISPLAY/XAUTHORITY у процесса рабочего стола.
+        local pid env
+        pid=$(pgrep -o -u "$(id -u)" -f 'startplasma|gnome-session|xfce4-session|cinnamon-session|mate-session|lxsession' || true)
+        if [ -n "$pid" ]; then
+            env=$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null || true)
+            export DISPLAY="${DISPLAY:-$(printf '%s\n' "$env" | sed -n 's/^DISPLAY=//p')}"
+            export XAUTHORITY="${XAUTHORITY:-$(printf '%s\n' "$env" | sed -n 's/^XAUTHORITY=//p')}"
+        fi
+    fi
+    [ -n "${DISPLAY:-}" ] || die "нет DISPLAY — запустите из графической сессии"
+}
+
+have_prefix() { [ -f "$PREFIX/system.reg" ]; }
+need_prefix() { have_prefix || die "префикс $PREFIX не создан — выполните: yadisk-wine prefix"; }
+
+wine_reg() { wine reg "$@" >/dev/null; }
+
+check_cmd() {
+    local missing=0
+    for c in wine wineboot winetricks cabextract x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc; do
+        if command -v "$c" >/dev/null; then printf '  ок    %s\n' "$c"; else printf '  НЕТ   %s\n' "$c"; missing=1; fi
+    done
+    for c in xdg-mime update-desktop-database; do
+        if command -v "$c" >/dev/null; then printf '  ок    %s\n' "$c"; else printf '  нет   %s (необязательно)\n' "$c"; fi
+    done
+    printf '  префикс: %s (%s)\n' "$PREFIX" "$(have_prefix && echo создан || echo не создан)"
+    [ "$missing" = 0 ] || die "не хватает пакетов. RHEL/RED OS/Федора: dnf install wine winetricks cabextract mingw64-gcc; Debian/Ubuntu: apt install wine winetricks cabextract gcc-mingw-w64"
+}
+
+cmd_prefix() {
+    if have_prefix; then info "префикс уже есть: $PREFIX"; return; fi
+    info "создаю префикс $PREFIX"
+    mkdir -p "$PREFIX"
+    wineboot -i
+    wineboot -u
+    have_prefix || die "префикс не создался"
+}
+
+cmd_crypto() {
+    need_prefix
+    info "нативный crypt32.dll (winetricks, качает ~950 МБ при первом запуске)"
+    winetricks -q crypt32
+    local sp1="$HOME/.cache/winetricks/win7sp1/windows6.1-KB976932-X64.exe"
+    [ -f "$sp1" ] || die "не найден $sp1 — не удалось скачать win7sp1 через winetricks"
+    info "нативный msasn1.dll из $sp1"
+    local tmp="$PREFIX/drive_c/windows/temp/yadisk-msasn1" arch
+    for arch in amd64 x86; do
+        rm -rf "$tmp"; mkdir -p "$tmp"
+        cabextract -q -d "$tmp" -L -F "${arch}_microsoft-windows-msasn1*/msasn1.dll" "$sp1"
+        local src; src=$(ls "$tmp"/${arch}_microsoft-windows-msasn1*/msasn1.dll | head -1)
+        [ -n "$src" ] || die "msasn1.dll ($arch) не нашёлся в $sp1"
+        local dest=system32; [ "$arch" = x86 ] && dest=syswow64
+        cp -f "$src" "$PREFIX/drive_c/windows/$dest/msasn1.dll"
+    done
+    rm -rf "$tmp"
+    wine_reg add 'HKCU\Software\Wine\DllOverrides' /v msasn1 /t REG_SZ /d native /f
+    info "готово: crypt32.dll и msasn1.dll нативные"
+}
+
+cmd_stubs() {
+    need_prefix
+    info "собираю заглушку wintrust.dll"
+    "$ROOT/stubs/wintrust/build.sh"
+    local pair src dest
+    for pair in "x86_64 system32" "i686 syswow64"; do
+        set -- $pair
+        src="$BUILD_DIR/wintrust-$1.dll"; dest="$PREFIX/drive_c/windows/$2/wintrust.dll"
+        cp -f "$src" "$dest"
+    done
+    wine_reg add 'HKCU\Software\Wine\DllOverrides' /v wintrust /t REG_SZ /d native /f
+    warn "проверка цифровых подписей отключена во всём префиксе $PREFIX"
+}
+
+# Веб-загрузчик с сайта (~4 МБ) под Wine удаляет скачанный дистрибутив: его счётчик байтов
+# считает вдвое больше. Перехватываем файл, когда он дорос до полного размера.
+cmd_installer() {
+    local loader=${1:-} save
+    save=$(download_dir)/YandexDisk30Setup_x64.exe
+    if [ -z "$loader" ] && installer=$(find_installer); then
+        info "полный установщик уже есть: $installer"; return
+    fi
+    [ -n "$loader" ] || die "укажите путь к веб-загрузчику, скачанному с disk.yandex.ru: yadisk-wine installer ~/Загрузки/YandexDisk30Setup.exe"
+    [ -f "$loader" ] || die "нет файла $loader"
+    case "$(readlink -f "$loader")" in /tmp/*) die "не запускайте из /tmp (там noexec) — скопируйте в домашний каталог";; esac
+    need_prefix
+    need_display
+
+    info "запускаю веб-загрузчик; полный установщик будет сохранён в $save"
+    wine "$loader" >/dev/null 2>&1 &
+    local name; name=$(basename "$loader" .exe)
+    local stable=0 lastsz=-1 f sz i
+    for i in $(seq 1 900); do
+        sleep 0.3
+        f=$(find "$LOADER_TMP" -type f -name '*.exe' 2>/dev/null | head -1 || true)
+        [ -n "$f" ] || continue
+        sz=$(stat -c%s "$f" 2>/dev/null) || continue
+        if [ "$sz" -gt 10000000 ]; then
+            if [ "$sz" = "$lastsz" ]; then stable=$((stable + 1)); else stable=0; fi
+            # файл дорос и не растёт ~3 секунды — забираем, пока загрузчик его не удалил
+            if [ "$stable" -ge 10 ]; then
+                cp "$f" "$save"
+                pkill -f "[${name:0:1}]${name:1}" 2>/dev/null || true
+                info "сохранено: $save ($(stat -c%s "$save") байт)"
+                return 0
+            fi
+        fi
+        lastsz=$sz
+    done
+    pkill -f "[${name:0:1}]${name:1}" 2>/dev/null || true
+    die "не дождался установщика в $LOADER_TMP — проверьте сеть и лог $PREFIX/drive_c/users/*/AppData/Local/Yandex/Yandex.Disk.2/YandexDiskSetup.log"
+}
+
+cmd_install() {
+    need_prefix
+    need_display
+    local installer; installer=$(find_installer) || die "полный установщик не найден — выполните: yadisk-wine installer <веб-загрузчик>"
+    info "запускаю $installer (окно установщика откроется на экране)"
+    wine "$installer"
+    local log
+    log=$(ls "$PREFIX"/drive_c/users/*/AppData/Local/Yandex/Yandex.Disk.2/YandexDiskInstaller.log 2>/dev/null | head -1 || true)
+    if [ -n "$log" ]; then
+        info "конец журнала установщика ($log):"
+        tail -n 5 "$log"
+    fi
+    if [ -n "$(find_app_dir)" ]; then info "приложение установлено"; else warn "каталог приложения не найден — установка не завершилась"; fi
+}
+
+# Мост yandex-disk://: обработчик схемы, desktop-файл, обработчик по умолчанию и
+# дублирование регистрации протокола в HKLM (на случай ShellExecute внутри Wine).
+# --no-mime: только записать файлы, не назначать обработчиком по умолчанию.
+cmd_bridge() {
+    need_prefix
+    local bin_dir=${YADISK_BIN_DIR:-$HOME/.local/bin}
+    local apps=${XDG_DATA_HOME:-$HOME/.local/share}/applications
+    local handler="$bin_dir/$HANDLER_NAME"
+    mkdir -p "$bin_dir" "$apps"
+    info "обработчик: $handler"
+    sed "s|@PREFIX@|$PREFIX|" "$ROOT/libexec/$HANDLER_NAME" > "$handler"
+    chmod +x "$handler"
+
+    info "desktop-файл: $apps/$DESKTOP_ID.desktop"
+    printf '[Desktop Entry]\nType=Application\nName=Яндекс.Диск (Wine)\nExec=%s %%u\nNoDisplay=true\nMimeType=x-scheme-handler/yandex-disk;\n' "$handler" \
+        > "$apps/$DESKTOP_ID.desktop"
+    command -v update-desktop-database >/dev/null && update-desktop-database "$apps" 2>/dev/null || true
+    if [ "${1:-}" != "--no-mime" ]; then
+        xdg-mime default "$DESKTOP_ID.desktop" x-scheme-handler/yandex-disk
+        info "обработчик yandex-disk:// по умолчанию: $(xdg-mime query default x-scheme-handler/yandex-disk || true)"
+    fi
+
+    local app exe
+    app=$(find_app_dir || true)
+    if [ -n "$app" ] && exe=$(find_exe "$app") && [ -n "$exe" ]; then
+        local key='HKLM\Software\Classes\yandex-disk'
+        wine_reg add "$key" /ve /d 'Yandex.Disk' /f
+        wine_reg add "$key" /v 'URL Protocol' /d '' /f
+        wine_reg add "$key\\shell\\open\\command" /ve /d "\"$(winepath -w "$exe")\" -url \"%1\"" /f
+        info "протокол yandex-disk зарегистрирован в HKLM"
+    else
+        warn "приложение ещё не установлено — шаг с HKLM пропущен, повторите: yadisk-wine bridge"
+    fi
+}
+
+cmd_autostart() {
+    local handler=${YADISK_BIN_DIR:-$HOME/.local/bin}/$HANDLER_NAME
+    [ -x "$handler" ] || die "нет обработчика $handler — выполните: yadisk-wine bridge"
+    local dir=${XDG_CONFIG_HOME:-$HOME/.config}/autostart
+    mkdir -p "$dir"
+    printf '[Desktop Entry]\nType=Application\nName=Яндекс.Диск (Wine)\nExec=%s --launch\n' "$handler" > "$dir/$DESKTOP_ID.desktop"
+    info "автозапуск: $dir/$DESKTOP_ID.desktop"
+}
+
+cmd_status() {
+    local app exe ok
+    printf 'префикс: %s\n' "$PREFIX"
+    if have_prefix; then
+        local pair ok
+        for pair in "system32 wintrust.dll (64)" "syswow64 wintrust.dll (32)"; do
+            set -- $pair
+            local f="$PREFIX/drive_c/windows/$1/wintrust.dll"
+            if is_our_stub "$f"; then ok=заглушка
+            elif [ -f "$f" ]; then ok="не наша"; else ok=встроенная; fi
+            printf '  %-28s %s\n' "$2 $3" "$ok"
+        done
+        for pair in system32/crypt32.dll syswow64/crypt32.dll system32/msasn1.dll syswow64/msasn1.dll; do
+            [ -f "$PREFIX/drive_c/windows/$pair" ] && printf '  %-28s %s\n' "$pair" есть
+        done
+        local ov; ov=$(wine reg query 'HKCU\Software\Wine\DllOverrides' 2>/dev/null || true)
+        printf '  overrides: %s\n' "$(printf '%s\n' "$ov" | grep -E 'crypt32|msasn1|wintrust' | awk '{printf "%s=%s  ", $1, $3}' | tr -d '"')"
+    else
+        printf '  не создан\n'
+    fi
+    app=$(find_app_dir || true)
+    if [ -n "$app" ] && exe=$(find_exe "$app") && [ -n "$exe" ]; then
+        printf 'приложение: установлено (%s)\n' "$(basename "$(dirname "$exe")")"
+    else
+        printf 'приложение: не установлено\n'
+    fi
+    local installer; installer=$(find_installer || true)
+    printf 'полный установщик: %s\n' "${installer:-не найден}"
+    printf 'обработчик yandex-disk://: %s\n' "$( [ -x "${YADISK_BIN_DIR:-$HOME/.local/bin}/$HANDLER_NAME" ] && echo "${YADISK_BIN_DIR:-$HOME/.local/bin}/$HANDLER_NAME" || echo 'не установлен')"
+    [ -n "${DISPLAY:-}" ] || printf '(без DISPLAY запрос к реестру Wine мог не сработать)\n'
+}
+
+cmd_uninstall() {
+    local apps=${XDG_DATA_HOME:-$HOME/.local/share}/applications
+    local cfg=${XDG_CONFIG_HOME:-$HOME/.config}
+    local bin_dir=${YADISK_BIN_DIR:-$HOME/.local/bin}
+    rm -f "$bin_dir/$HANDLER_NAME" "$apps/$DESKTOP_ID.desktop" "$cfg/autostart/$DESKTOP_ID.desktop"
+    sed -i '/^x-scheme-handler\/yandex-disk=yadisk-wine\.desktop$/d' "$cfg/mimeapps.list" "$apps/mimeapps.list" 2>/dev/null || true
+    command -v update-desktop-database >/dev/null && update-desktop-database "$apps" 2>/dev/null || true
+    info "обработчик, desktop-файл и автозапуск удалены"
+    if have_prefix; then
+        local dll
+        for dll in system32 syswow64; do
+            local f="$PREFIX/drive_c/windows/$dll/wintrust.dll"
+            if is_our_stub "$f"; then
+                rm -f "$f"    # Wine вернётся к встроенной wintrust.dll
+                info "заглушка удалена: $f"
+            fi
+        done
+        wine_reg delete 'HKCU\Software\Wine\DllOverrides' /v wintrust /f 2>/dev/null || true
+        wine_reg delete 'HKLM\Software\Classes\yandex-disk' /f 2>/dev/null || true
+    fi
+    info "префикс $PREFIX, приложение и данные не тронуты"
+}
+
+usage() {
+    cat <<EOF
+yadisk-wine — Яндекс.Диск (Windows-клиент) под Wine
+
+Переменные окружения:
+  WINEPREFIX        префикс (по умолчанию $HOME/.wine-yadisk)
+  YADISK_INSTALLER  путь к полному установщику YandexDisk30Setup_x64.exe
+
+Команды:
+  check              проверить зависимости
+  prefix             создать префикс
+  crypto             нативные crypt32.dll и msasn1.dll
+  stubs              собрать и поставить заглушку wintrust.dll
+  prepare            prefix + crypto + stubs
+  installer [ФАЙЛ]   получить полный установщик (ФАЙЛ — веб-загрузчик с disk.yandex.ru)
+  install            запустить установщик
+  bridge [--no-mime] мост yandex-disk:// (после install)
+  autostart          запуск приложения при входе в систему
+  status             что уже сделано
+  uninstall          удалить мост и заглушку, не трогая данные
+  help               эта справка
+EOF
+}
+
+cmd=${1:-help}
+[ $# -gt 0 ] && shift
+case "$cmd" in
+    check)      check_cmd ;;
+    prefix)     cmd_prefix ;;
+    crypto)     cmd_crypto ;;
+    stubs)      cmd_stubs ;;
+    prepare)    cmd_prefix; cmd_crypto; cmd_stubs ;;
+    installer)  cmd_installer "$@" ;;
+    install)    cmd_install ;;
+    bridge)     cmd_bridge "$@" ;;
+    autostart)  cmd_autostart ;;
+    status)     cmd_status ;;
+    uninstall)  cmd_uninstall ;;
+    help|-h|--help) usage ;;
+    *) usage >&2; die "неизвестная команда: $cmd" ;;
+esac

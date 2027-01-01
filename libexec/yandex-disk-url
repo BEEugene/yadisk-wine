@@ -1,0 +1,41 @@
+#!/bin/bash
+# yandex-disk-url — мост между Linux-браузером и Яндекс.Диском под Wine.
+#
+# Этот файл генерируется командой `yadisk-wine bridge`, правки от руки затираются
+# при её повторном запусте. Два режима:
+#   yandex-disk-url 'yandex-disk://authorization/?code=...'   — передать ссылке приложению
+#   yandex-disk-url --launch                                 — просто запустить приложение
+#
+# Приложение запускается напрямую (wine YandexDisk2.exe -url ...), а не через
+# `wine start`: установщик регистрирует протокол только в HKCU, а Wine при
+# ShellExecute ищет его в HKCR, куда HKCU-записи не подмешиваются.
+
+PREFIX="@PREFIX@"
+LOG="${XDG_CACHE_HOME:-$HOME/.cache}/yandex-disk-url.log"
+[ -n "${2:-}" ] && set -- "$1"
+
+base="$PREFIX/drive_c/users"
+app=$(ls -d "$base"/*/AppData/Roaming/Yandex/YandexDisk2 2>/dev/null | grep -v '/Public/' | head -1)
+if [ -z "$app" ]; then
+    echo "$(date '+%F %T') ERROR: Яндекс.Диск не найден в $PREFIX (ожидался */AppData/Roaming/Yandex/YandexDisk2)" >> "$LOG"
+    exit 1
+fi
+
+# Каталог версии меняется при обновлении приложения — берём старшую.
+exe=$(ls -1d "$app"/[0-9]*.[0-9]*.[0-9]*.[0-9]*/YandexDisk2.exe 2>/dev/null | sort -V | tail -1)
+if [ -z "$exe" ] || [ ! -f "$exe" ]; then
+    echo "$(date '+%F %T') ERROR: не найден YandexDisk2.exe в $app" >> "$LOG"
+    exit 1
+fi
+
+if [ "$1" = "--launch" ]; then
+    set --
+fi
+
+if [ "${YADISK_DRY:-0}" = 1 ]; then
+    echo "WINEPREFIX=$PREFIX wine $exe $*"
+    exit 0
+fi
+
+echo "$(date '+%F %T') args: $*" >> "$LOG"
+exec env WINEPREFIX="$PREFIX" WINEDEBUG="${WINEDEBUG:--all}" wine "$exe" "$@"

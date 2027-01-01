@@ -1,0 +1,129 @@
+EXPORTS
+AddPersonalTrustDBPages = gen0
+CatalogCompactHashDatabase = gen0
+CryptCATAdminAcquireContext
+CryptCATAdminAddCatalog = gen0
+CryptCATAdminCalcHashFromFileHandle
+CryptCATAdminEnumCatalogFromHash
+CryptCATAdminPauseServiceForBackup = gen0
+CryptCATAdminReleaseCatalogContext = gen0
+CryptCATAdminReleaseContext = gen0
+CryptCATAdminRemoveCatalog = gen0
+CryptCATAdminResolveCatalogPath = gen0
+CryptCATAllocSortedMemberInfo = gen0
+CryptCATCDFClose = gen0
+CryptCATCDFEnumAttributes = gen0
+CryptCATCDFEnumAttributesWithCDFTag = gen0
+CryptCATCDFEnumCatAttributes = gen0
+CryptCATCDFEnumMembers = gen0
+CryptCATCDFEnumMembersByCDFTag = gen0
+CryptCATCDFEnumMembersByCDFTagEx = gen0
+CryptCATCDFOpen = gen0
+CryptCATCatalogInfoFromContext = gen0
+CryptCATClose = gen0
+CryptCATEnumerateAttr = gen0
+CryptCATEnumerateCatAttr = gen0
+CryptCATEnumerateMember = gen0
+CryptCATFreeSortedMemberInfo = gen0
+CryptCATGetAttrInfo = gen0
+CryptCATGetCatAttrInfo = gen0
+CryptCATGetMemberInfo = gen0
+CryptCATHandleFromStore = gen0
+CryptCATOpen = gen0
+CryptCATPersistStore = gen0
+CryptCATPutAttrInfo = gen0
+CryptCATPutCatAttrInfo = gen0
+CryptCATPutMemberInfo = gen0
+CryptCATStoreFromHandle = gen0
+CryptCATVerifyMember = gen0
+CryptSIPCreateIndirectData = gen0
+CryptSIPGetInfo = gen0
+CryptSIPGetRegWorkingFlags = gen0
+CryptSIPGetSignedDataMsg = gen0
+CryptSIPPutSignedDataMsg = gen0
+CryptSIPRemoveSignedDataMsg = gen0
+CryptSIPVerifyIndirectData = gen0
+DriverCleanupPolicy = gen0
+DriverFinalPolicy = gen0
+DriverInitializePolicy = gen0
+FindCertsByIssuer = gen0
+GenericChainCertificateTrust = gen0
+GenericChainFinalProv = gen0
+HTTPSCertificateTrust = gen0
+HTTPSFinalProv = gen0
+IsCatalogFile = gen0
+MsCatConstructHashTag = gen0
+MsCatFreeHashTag = gen0
+OfficeCleanupPolicy = gen0
+OfficeInitializePolicy = gen0
+OpenPersonalTrustDBDialog = gen0
+OpenPersonalTrustDBDialogEx = gen0
+SoftpubAuthenticode = gen0
+SoftpubCheckCert = gen0
+SoftpubCleanup = gen0
+SoftpubDefCertInit = gen0
+SoftpubDllRegisterServer = gen0
+SoftpubDllUnregisterServer = gen0
+SoftpubDumpStructure = gen0
+SoftpubFreeDefUsageCallData = gen0
+SoftpubInitialize = gen0
+SoftpubLoadDefUsageCallData = gen0
+SoftpubLoadMessage = gen0
+SoftpubLoadSignature = gen0
+TrustDecode = gen0
+TrustFindIssuerCertificate = gen0
+TrustFreeDecode = gen0
+TrustIsCertificateSelfSigned = gen0
+TrustOpenStores = gen0
+WTHelperCertCheckValidSignature = gen0
+WTHelperCertFindIssuerCertificate = gen0
+WTHelperCertIsSelfSigned = gen0
+WTHelperCheckCertUsage = gen0
+WTHelperGetAgencyInfo = gen0
+WTHelperGetFileHandle = gen0
+WTHelperGetFileHash = gen0
+WTHelperGetFileName = gen0
+WTHelperGetKnownUsages = gen0
+WTHelperGetProvCertFromChain
+WTHelperGetProvPrivateDataFromChain
+WTHelperGetProvSignerFromChain
+WTHelperIsInRootStore = gen0
+WTHelperOpenKnownStores = gen0
+WTHelperProvDataFromStateData
+WVTAsn1CatMemberInfoDecode = gen0
+WVTAsn1CatMemberInfoEncode = gen0
+WVTAsn1CatNameValueDecode = gen0
+WVTAsn1CatNameValueEncode = gen0
+WVTAsn1SpcFinancialCriteriaInfoDecode = gen0
+WVTAsn1SpcFinancialCriteriaInfoEncode = gen0
+WVTAsn1SpcIndirectDataContentDecode = gen0
+WVTAsn1SpcIndirectDataContentEncode = gen0
+WVTAsn1SpcLinkDecode = gen0
+WVTAsn1SpcLinkEncode = gen0
+WVTAsn1SpcMinimalCriteriaInfoDecode = gen0
+WVTAsn1SpcMinimalCriteriaInfoEncode = gen0
+WVTAsn1SpcPeImageDataDecode = gen0
+WVTAsn1SpcPeImageDataEncode = gen0
+WVTAsn1SpcSigInfoDecode = gen0
+WVTAsn1SpcSigInfoEncode = gen0
+WVTAsn1SpcSpAgencyInfoDecode = gen0
+WVTAsn1SpcSpAgencyInfoEncode = gen0
+WVTAsn1SpcSpOpusInfoDecode = gen0
+WVTAsn1SpcSpOpusInfoEncode = gen0
+WVTAsn1SpcStatementTypeDecode = gen0
+WVTAsn1SpcStatementTypeEncode = gen0
+WinVerifyTrust
+WinVerifyTrustEx
+WintrustAddActionID
+WintrustAddDefaultForUsage = gen0
+WintrustCertificateTrust = gen0
+WintrustGetDefaultForUsage = gen0
+WintrustGetRegPolicyFlags
+WintrustLoadFunctionPointers
+WintrustRemoveActionID
+WintrustSetDefaultIncludePEPageHashes = gen0
+WintrustSetRegPolicyFlags
+mscat32DllRegisterServer = gen0
+mscat32DllUnregisterServer = gen0
+mssip32DllRegisterServer = gen0
+mssip32DllUnregisterServer = gen0
