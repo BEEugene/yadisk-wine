@@ -129,6 +129,14 @@ cmd_stubs() {
     warn "digital signature verification is disabled in the whole prefix $PREFIX"
 }
 
+# Stop the web loader and the full installer it starts once the signature check passes.
+# Only processes whose argv[0] is the loader or YandexDisk30Setup_x64.exe are matched: a plain
+# `pkill -f <name>` also hits this script itself (the loader path is its argument) and whatever
+# launched it.
+kill_loader() {
+    pkill -f "^[^ ]*[\\\\/]$1(_x64)?\.exe( |$)" 2>/dev/null || true
+}
+
 # The web loader from the Yandex site (~4 MB) deletes the distribution it downloads under
 # Wine: its byte counter counts twice as much. Grab the file once it has reached full size.
 cmd_installer() {
@@ -157,14 +165,14 @@ cmd_installer() {
             # the file has stopped growing for ~3 seconds — take it before the loader deletes it
             if [ "$stable" -ge 10 ]; then
                 cp "$f" "$save"
-                pkill -f "[${name:0:1}]${name:1}" 2>/dev/null || true
+                kill_loader "$name"
                 info "saved: $save ($(stat -c%s "$save") bytes)"
                 return 0
             fi
         fi
         lastsz=$sz
     done
-    pkill -f "[${name:0:1}]${name:1}" 2>/dev/null || true
+    kill_loader "$name"
     die "the installer never appeared in $LOADER_TMP — check the network and the log $PREFIX/drive_c/users/*/AppData/Local/Yandex/Yandex.Disk.2/YandexDiskSetup.log"
 }
 
@@ -181,6 +189,87 @@ cmd_install() {
         tail -n 5 "$log"
     fi
     if [ -n "$(find_app_dir)" ]; then info "application installed"; else warn "application directory not found — installation did not finish"; fi
+}
+
+
+find_settings_xml() {
+    ls "$PREFIX"/drive_c/users/*/AppData/Local/Yandex/Yandex.Disk.2/settings.xml 2>/dev/null | grep -v '/Public/' | head -1
+}
+
+client_running() { pgrep -f '[\\/]YandexDisk2\.exe( |$)' >/dev/null; }
+
+# The running client rewrites its settings on exit, so it is stopped before they are changed
+# and started again afterwards (CLIENT_WAS_RUNNING tells whether to).
+CLIENT_WAS_RUNNING=0
+client_stop() {
+    client_running || return 0
+    CLIENT_WAS_RUNNING=1
+    info "stopping the running client"
+    wine taskkill /F /IM YandexDisk2.exe >/dev/null 2>&1 || true
+    local i; for i in 1 2 3 4 5 6 7 8 9 10; do
+        client_running || return 0
+        sleep 1
+    done
+    die "the client is still running — close it and retry"
+}
+
+client_start() {
+    [ "$CLIENT_WAS_RUNNING" = 1 ] || return 0
+    local app exe
+    app=$(find_app_dir || true); exe=$(find_exe "${app:-}") || true
+    if [ -z "$exe" ]; then warn "YandexDisk2.exe not found — start the client yourself"; return 0; fi
+    WINEDEBUG=-all wine "$exe" >/dev/null 2>&1 &
+    info "client started again"
+}
+
+# A Linux directory as the client sees it: Z:\<path> (Z: is the Linux root inside Wine).
+linux_dir() {
+    local dir=${1:-$HOME/YandexDisk}
+    mkdir -p "$dir" || die "cannot create $dir"
+    readlink -f "$dir"
+}
+to_win() { winepath -w "$1"; }
+
+# Sync folder: the client reads it from the registry at every start (RootFolder in
+# HKCU\Software\Yandex\Yandex.Disk.2), so it can be set before the first sign-in.
+cmd_folder() {
+    need_prefix
+    local dir win
+    dir=$(linux_dir "${1:-}")
+    client_stop
+    win=$(to_win "$dir")
+    wine_reg add 'HKCU\Software\Yandex\Yandex.Disk.2' /v RootFolder /t REG_SZ /d "$win" /f
+    info "sync folder: $dir ($win)"
+    client_start
+}
+
+# Downloads folder (the folder the client offers to upload from): kept in the common
+# settings.xml that exists after the first start of the client, before the sign-in.
+cmd_downloads() {
+    need_prefix
+    local dir win xml
+    dir=$(linux_dir "${1:-$(xdg-user-dir DOWNLOAD 2>/dev/null || echo "$HOME/Downloads")}")
+    xml=$(find_settings_xml) || true
+    [ -n "$xml" ] || die "settings.xml not found — start the client once, then retry"
+    win=$(to_win "$dir")
+    # The element is either <DownloadsFolder>…</DownloadsFolder> or empty (<DownloadsFolder/>).
+    set_downloads_folder() {
+        YADISK_XML="$1" YADISK_WIN="$2" python3 -I - <<'PY'
+import os, re, sys
+path, win = os.environ["YADISK_XML"], os.environ["YADISK_WIN"]
+text = open(path, encoding="utf-8").read()
+value = "<DownloadsFolder>%s</DownloadsFolder>" % win.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+new, n = re.subn(r"<DownloadsFolder(?:/>|>[^<]*</DownloadsFolder>)", lambda m: value, text, count=1)
+if n != 1:
+    sys.exit(1)
+with open(path, "w", encoding="utf-8", newline="") as out:
+    out.write(new)
+PY
+    }
+    set_downloads_folder "$xml" "$win" || die "DownloadsFolder not found in $xml"
+    client_stop
+    info "downloads folder: $dir ($win)"
+    client_start
 }
 
 # yandex-disk:// bridge: the scheme handler, a desktop file, the default handler, and a copy
@@ -298,6 +387,8 @@ Commands:
   prepare            prefix + crypto + stubs
   installer [FILE]   obtain the full installer (FILE — web loader from disk.yandex.ru)
   install            run the installer
+  folder [DIR]       sync folder (default ~/YandexDisk): after install, before sign-in
+  downloads [DIR]   downloads folder (default: the system Downloads folder)
   bridge [--no-mime] yandex-disk:// bridge (after install)
   autostart          start the application at login
   status             what has been done
@@ -316,6 +407,8 @@ case "$cmd" in
     prepare)    cmd_prefix; cmd_crypto; cmd_stubs ;;
     installer)  cmd_installer "$@" ;;
     install)    cmd_install ;;
+    folder)     cmd_folder "$@" ;;
+    downloads)  cmd_downloads "$@" ;;
     bridge)     cmd_bridge "$@" ;;
     autostart)  cmd_autostart ;;
     status)     cmd_status ;;

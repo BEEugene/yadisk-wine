@@ -27,6 +27,8 @@ yadisk-wine check          # dependencies
 yadisk-wine prepare        # prefix + native crypt32/msasn1 + wintrust stub
 yadisk-wine installer ~/Downloads/YandexDisk30Setup.exe  # web loader downloaded from disk.yandex.ru
 yadisk-wine install        # the installer window opens on screen
+yadisk-wine folder         # sync folder: ~/YandexDisk on the Linux side (optional, any DIR)
+yadisk-wine downloads      # downloads folder: the system Downloads folder (optional)
 yadisk-wine bridge         # yandex-disk:// bridge — required before signing in
 yadisk-wine autostart      # start at login (optional)
 ```
@@ -39,7 +41,7 @@ Dependencies: `wine`, `winetricks`, `cabextract`, `mingw64-gcc` (RHEL/RED OS/Fed
 
 Three obstacles, three workarounds.
 
-**1. The web loader deletes what it downloaded.** The site offers a ~4 MB loader that downloads the full distribution (66 MB) into `C:\ProgramData\Yandex\Yandex.Disk.2\` — and then deletes it: under Wine its byte counter counts exactly twice as much (`expected size: 66388504, received size: 132777008` in `YandexDiskSetup.log`). The direct link to the offline package does not work either. `yadisk-wine installer` runs the loader and takes the file at the moment it has reached its full size.
+**1. The web loader deletes what it downloaded.** The site offers a ~4 MB loader that downloads the full distribution (66 MB) into `C:\ProgramData\Yandex\Yandex.Disk.2\` — and then deletes it: under Wine its byte counter counts exactly twice as much (`expected size: 66388504, received size: 132777008` in `YandexDiskSetup.log`). The direct link to the offline package does not work either. `yadisk-wine installer` runs the loader and takes the file at the moment it has reached its full size. Once the `wintrust` stub is in place the loader passes the signature check and goes on to start the full installer by itself — the script stops the loader and that installer after saving the file.
 
 **2. The installer crashes on signature verification.** Wine's builtin `crypt32` cannot decode the signature structures (`0x80096004`), and without a native `msasn1` the check fails with `NTE_BAD_ALGID`. The real `crypt32.dll` and `msasn1.dll` from Windows 7 SP1 are installed (`winetricks crypt32` + extraction from the same package).
 
@@ -58,6 +60,8 @@ Without the third part `wine start 'yandex-disk://…'` silently does nothing; w
 | `prepare` | `prefix` + `crypto` + `stubs` |
 | `installer [FILE]` | obtains the full installer by capturing it from the web loader |
 | `install` | runs the installer |
+| `folder [DIR]` | sync folder (default `~/YandexDisk`) |
+| `downloads [DIR]` | downloads folder (default: the system Downloads folder) |
 | `bridge [--no-mime]` | the `yandex-disk://` handler, desktop file, HKLM; `--no-mime` — do not make it the default handler |
 | `autostart` | start the app at login |
 | `status` | what has been done |
@@ -71,7 +75,7 @@ Environment variables:
 
 ## After installation
 
-- **Sync folder.** By default it is inside the prefix. For a large library move it to a big partition: in the client settings give a path like `Z:\Data\YandexDisk` (`Z:\` in Wine is the Linux root).
+- **Sync folder.** By default it is inside the prefix. `yadisk-wine folder [DIR]` (default `~/YandexDisk`) writes the folder into the registry before the first sign-in; a running client is stopped and started again. `yadisk-wine downloads [DIR]` does the same for the downloads folder. Later the same can be done in the client settings: give a path like `Z:\Data\YandexDisk` (`Z:\` in Wine is the Linux root). For a large library keep it on a big partition.
 - **winetricks cache** can be removed after installation: `rm -rf ~/.cache/winetricks` (~1.6 GB — win7sp1 is downloaded in full).
 - **Updates.** The client updates itself (verified on the 3.2.51 → 3.2.53 upgrade); the handler picks up the new version directory automatically.
 - **Autostart.** The app schedules a Windows Task Scheduler job, which does not exist under Wine — `yadisk-wine autostart` replaces it.
@@ -85,6 +89,7 @@ Environment variables:
 ## What is tested and what is not
 
 Tested on one machine (RED OS 8, Wine 11.0, X11): the full cycle from an empty prefix to working sync, the sign-in bridge, autostart, `status`, `uninstall`. On a scratch prefix `check`, `prefix`, `crypto`, `stubs`, `status`, `bridge --no-mime`, `autostart` and `uninstall` were run.
+On a second machine (RED OS 8, Wine 11.0, X11, loader for client 3.2.53) the steps were done by hand from this instruction and `installer` was run through the script.
 
 Not tested: other distributions and Wayland; running `installer`/`install` through this script on a clean machine (the steps were carried over from working scripts, but nobody has walked through the GUI with `yadisk-wine` yet). Reports in issues are welcome.
 
